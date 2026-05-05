@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Solar System Simulator</title>
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Interactive 3D solar system"></canvas>
+    <main class="interface" aria-label="Solar system controls">
+      <header class="topbar">
+        <div class="brand" aria-label="Solar System">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <strong>Solar System</strong>
+            <span>Orbital flight simulator</span>
+          </div>
+        </div>
+        <div class="view-control" role="tablist" aria-label="View mode">
+          <button class="is-active" type="button" data-view="freeform" role="tab" aria-selected="true">Freeform</button>
+          <button type="button" data-view="top" role="tab" aria-selected="false">Top-down</button>
+          <button type="button" data-view="earth" role="tab" aria-selected="false">Earth-centric</button>
+        </div>
+      </header>
+
+      <aside class="inspector" aria-live="polite">
+        <div class="inspector-heading">
+          <div>
+            <p class="eyebrow" id="body-type">Planet</p>
+            <h1 id="body-name">Earth</h1>
+          </div>
+          <button id="close-inspector" class="icon-button" type="button" aria-label="Collapse details">x</button>
+        </div>
+        <p id="body-summary" class="summary"></p>
+        <dl class="metrics">
+          <div>
+            <dt>Radius</dt>
+            <dd id="body-radius"></dd>
+          </div>
+          <div>
+            <dt>Orbit</dt>
+            <dd id="body-orbit"></dd>
+          </div>
+          <div>
+            <dt>Year</dt>
+            <dd id="body-year"></dd>
+          </div>
+          <div>
+            <dt>Moons</dt>
+            <dd id="body-moons"></dd>
+          </div>
+        </dl>
+        <ul id="body-facts" class="facts"></ul>
+      </aside>
+
+      <nav class="body-rail" aria-label="Celestial bodies"></nav>
+
+      <section class="timeline" aria-label="Timeline">
+        <div class="timeline-row">
+          <button id="rewind" class="transport-button" type="button" aria-label="Rewind timeline">
+            <svg class="transport-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M11 19 2 12l9-7v14Z"></path>
+              <path d="m22 19-9-7 9-7v14Z"></path>
+            </svg>
+          </button>
+          <button id="play" class="transport-button" type="button" aria-label="Pause timeline">
+            <svg class="transport-icon icon-play" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="m7 4 13 8-13 8V4Z"></path>
+            </svg>
+            <svg class="transport-icon icon-pause" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M6 5h4v14H6V5Z"></path>
+              <path d="M14 5h4v14h-4V5Z"></path>
+            </svg>
+          </button>
+          <button id="fast-forward" class="transport-button" type="button" aria-label="Fast forward timeline">
+            <svg class="transport-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="m2 19 9-7-9-7v14Z"></path>
+              <path d="m13 19 9-7-9-7v14Z"></path>
+            </svg>
+          </button>
+          <div class="time-readout">
+            <div class="time-copy">
+              <span id="date-label" class="current-date">May 5, 2026, 12:00 PM</span>
+              <span id="delta-label" class="delta-label">Day 0 | Year 0.00</span>
+            </div>
+            <strong id="speed-label">8 d/s</strong>
+          </div>
+        </div>
+        <input id="time-slider" type="range" min="-1825" max="1825" step="1" value="0" aria-label="Timeline day" />
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
