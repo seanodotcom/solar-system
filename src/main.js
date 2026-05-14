@@ -1,10 +1,29 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import earthTextureUrl from "./assets/earth-gpt-texture.png";
+import jupiterTextureUrl from "./assets/jupiter-gpt-texture.png";
+import marsTextureUrl from "./assets/mars-gpt-texture.png";
+import neptuneTextureUrl from "./assets/neptune-gpt-texture.png";
+import saturnTextureUrl from "./assets/saturn-gpt-texture.png";
+import sunTextureUrl from "./assets/sun-gpt-texture.png";
+import uranusTextureUrl from "./assets/uranus-gpt-texture.png";
+import venusTextureUrl from "./assets/venus-gpt-texture.png";
 import "./styles.css";
 
 const TAU = Math.PI * 2;
 const DAY_RANGE = { min: -1825, max: 1825 };
 const DEFAULT_SPEED = 8;
+const TEXTURE_WIDTH = 1024;
+const TEXTURE_HEIGHT = 512;
+const GENERATED_TEXTURE_URLS = {
+  Earth: earthTextureUrl,
+  Jupiter: jupiterTextureUrl,
+  Mars: marsTextureUrl,
+  Neptune: neptuneTextureUrl,
+  Saturn: saturnTextureUrl,
+  Uranus: uranusTextureUrl,
+  Venus: venusTextureUrl
+};
 const BASE_TIMESTAMP = Date.UTC(2026, 4, 5, 12, 0, 0);
 const DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -490,7 +509,7 @@ function createDustBand() {
 }
 
 function initSun() {
-  const texture = createSunTexture();
+  const texture = createImageTexture(sunTextureUrl);
   const sunMaterial = new THREE.MeshBasicMaterial({ map: texture, color: 0xffcf75 });
   const sun = new THREE.Mesh(new THREE.SphereGeometry(2.25, 96, 48), sunMaterial);
   sun.name = "Sun";
@@ -541,13 +560,8 @@ function initPlanets() {
     axialGroup.rotation.z = THREE.MathUtils.degToRad(planet.axialTilt);
     group.add(axialGroup);
 
-    const geometry = new THREE.SphereGeometry(planet.visualRadius, 72, 36);
-    const material = new THREE.MeshStandardMaterial({
-      map: createPlanetTexture(planet),
-      roughness: planet.gas ? 0.78 : 0.92,
-      metalness: 0,
-      emissive: new THREE.Color(planet.color).multiplyScalar(0.035)
-    });
+    const geometry = new THREE.SphereGeometry(planet.visualRadius, 96, 48);
+    const material = createBodyMaterial(planet);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = planet.name;
     axialGroup.add(mesh);
@@ -595,12 +609,8 @@ function createMoon(moon, parentBody) {
   group.add(axialGroup);
 
   const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(moon.visualRadius, 36, 18),
-    new THREE.MeshStandardMaterial({
-      map: createPlanetTexture({ ...moon, gas: false }),
-      roughness: 0.94,
-      metalness: 0
-    })
+    new THREE.SphereGeometry(moon.visualRadius, 48, 24),
+    createBodyMaterial({ ...moon, gas: false, isMoon: true })
   );
   mesh.name = moon.name;
   axialGroup.add(mesh);
@@ -692,41 +702,90 @@ function createSaturnRings(planet) {
   return ring;
 }
 
-function createPlanetTexture(body) {
+function createBodyMaterial(body) {
+  const maps = createPlanetMaps(body);
+  const isRocky = !body.gas;
+
+  return new THREE.MeshStandardMaterial({
+    map: maps.color,
+    bumpMap: isRocky ? maps.height : null,
+    bumpScale: body.name === "Earth" ? 0.018 : isRocky ? 0.032 : 0,
+    roughnessMap: maps.roughness,
+    roughness: body.gas ? 0.82 : 0.96,
+    metalness: 0,
+    emissive: new THREE.Color(body.color).multiplyScalar(body.gas ? 0.045 : 0.025)
+  });
+}
+
+function createPlanetMaps(body) {
   const seed = hashString(body.name);
   const random = mulberry32(seed);
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
+  const generatedTextureUrl = GENERATED_TEXTURE_URLS[body.name];
   const base = new THREE.Color(body.color);
   const accent = new THREE.Color(body.accent || body.color).lerp(new THREE.Color("#ffffff"), 0.16);
+  let colorTexture;
 
-  if (body.name === "Earth") {
-    drawEarth(ctx, random);
-  } else if (body.gas) {
-    drawGasGiant(ctx, random, base, accent, body.name);
-  } else if (body.name === "Sun") {
-    drawSun(ctx, random);
+  if (generatedTextureUrl) {
+    colorTexture = createImageTexture(generatedTextureUrl);
   } else {
-    drawRockyWorld(ctx, random, base, accent, body.name);
+    const canvas = createTextureCanvas();
+    const ctx = canvas.getContext("2d");
+
+    if (body.name === "Earth") {
+      drawEarth(ctx, random);
+    } else if (body.gas) {
+      drawGasGiant(ctx, random, base, accent, body.name);
+    } else if (body.name === "Sun") {
+      drawSun(ctx, random);
+    } else {
+      drawRockyWorld(ctx, random, base, accent, body.name);
+    }
+
+    colorTexture = createCanvasTexture(canvas, true);
   }
 
+  const heightCanvas = createTextureCanvas();
+  drawHeightMap(heightCanvas.getContext("2d"), mulberry32(seed ^ 0x9e3779b9), body);
+
+  const roughnessCanvas = createTextureCanvas();
+  drawRoughnessMap(roughnessCanvas.getContext("2d"), mulberry32(seed ^ 0x85ebca6b), body);
+
+  return {
+    color: colorTexture,
+    height: createCanvasTexture(heightCanvas),
+    roughness: createCanvasTexture(roughnessCanvas)
+  };
+}
+
+function createTextureCanvas(width = TEXTURE_WIDTH, height = TEXTURE_HEIGHT) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function createCanvasTexture(canvas, colorManaged = false) {
   const texture = new THREE.CanvasTexture(canvas);
+  if (colorManaged) texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createImageTexture(url) {
+  const texture = new THREE.TextureLoader().load(url);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
   return texture;
 }
 
 function createSunTexture() {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 256;
+  const canvas = createTextureCanvas();
   const ctx = canvas.getContext("2d");
   drawSun(ctx, mulberry32(1001));
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+  return createCanvasTexture(canvas, true);
 }
 
 function createRadialTexture(inner, outer) {
@@ -746,155 +805,437 @@ function createRadialTexture(inner, outer) {
 }
 
 function drawEarth(ctx, random) {
-  const ocean = ctx.createLinearGradient(0, 0, 0, 256);
+  const { width, height } = ctx.canvas;
+  const ocean = ctx.createLinearGradient(0, 0, 0, height);
   ocean.addColorStop(0, "#184d91");
-  ocean.addColorStop(0.5, "#206eb9");
+  ocean.addColorStop(0.42, "#2677bf");
+  ocean.addColorStop(0.58, "#155c9d");
   ocean.addColorStop(1, "#0d315d");
   ctx.fillStyle = ocean;
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, width, height);
 
-  for (let i = 0; i < 11; i += 1) {
-    const x = random() * 512;
-    const y = 36 + random() * 170;
-    const width = 52 + random() * 130;
-    const height = 18 + random() * 44;
-    drawBlob(ctx, x, y, width, height, 8 + Math.floor(random() * 8), random);
-    ctx.fillStyle = i % 3 === 0 ? "#c8b46a" : "#4ba365";
-    ctx.fill();
-  }
-
-  ctx.globalAlpha = 0.52;
-  ctx.fillStyle = "#ffffff";
-  for (let i = 0; i < 28; i += 1) {
-    const x = random() * 512;
-    const y = 20 + random() * 216;
-    drawBlob(ctx, x, y, 28 + random() * 70, 4 + random() * 13, 5, random);
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = "#6ec4d6";
+  for (let i = 0; i < 42; i += 1) {
+    drawBlob(ctx, random() * width, random() * height, 42 + random() * 120, 4 + random() * 16, 7, random);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  addTextureGrain(ctx, random, 0.08);
+  for (let i = 0; i < 18; i += 1) {
+    const x = random() * width;
+    const y = height * (0.18 + random() * 0.64);
+    const landWidth = width * (0.08 + random() * 0.16);
+    const landHeight = height * (0.06 + random() * 0.16);
+    drawBlob(ctx, x, y, landWidth, landHeight, 10 + Math.floor(random() * 9), random);
+    ctx.fillStyle = i % 4 === 0 ? "#c6b15f" : i % 3 === 0 ? "#6f9448" : "#3e8f58";
+    ctx.fill();
+
+    ctx.globalAlpha = 0.38;
+    ctx.strokeStyle = "#e5d59a";
+    ctx.lineWidth = 1 + random() * 1.7;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.fillStyle = "rgba(245,249,250,0.92)";
+  drawPolarCap(ctx, 0, height * 0.055, width, height * 0.16, random);
+  drawPolarCap(ctx, 0, height * 0.945, width, height * 0.16, random);
+
+  ctx.globalAlpha = 0.46;
+  ctx.fillStyle = "#ffffff";
+  for (let i = 0; i < 48; i += 1) {
+    const x = random() * width;
+    const y = height * (0.08 + random() * 0.84);
+    drawBlob(ctx, x, y, width * (0.035 + random() * 0.12), height * (0.008 + random() * 0.025), 6, random);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  addTextureGrain(ctx, random, 0.055);
 }
 
 function drawGasGiant(ctx, random, base, accent, name) {
-  const width = 512;
-  const height = 256;
+  const { width, height } = ctx.canvas;
   let y = 0;
-  const bandCount = name === "Jupiter" ? 18 : 14;
+  const bandCount = name === "Jupiter" ? 24 : name === "Saturn" ? 20 : 15;
 
   for (let i = 0; i < bandCount; i += 1) {
-    const bandHeight = height / bandCount + (random() - 0.5) * 12;
+    const bandHeight = height / bandCount + (random() - 0.5) * height * 0.045;
     const color = base.clone().lerp(accent, random() * 0.55);
-    if (i % 3 === 0) color.lerp(new THREE.Color("#7f5a46"), 0.22);
+    if (name === "Jupiter" && i % 3 === 0) color.lerp(new THREE.Color("#7f5a46"), 0.28);
+    if (name === "Saturn" && i % 4 === 0) color.lerp(new THREE.Color("#755f45"), 0.14);
     if (name === "Neptune" || name === "Uranus") color.lerp(new THREE.Color("#ffffff"), i % 2 ? 0.08 : 0.18);
 
     ctx.fillStyle = `#${color.getHexString()}`;
     ctx.fillRect(0, y, width, bandHeight + 2);
 
-    ctx.globalAlpha = 0.16 + random() * 0.16;
+    ctx.globalAlpha = 0.12 + random() * 0.2;
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, y + bandHeight * random(), width, 1 + random() * 3);
+    ctx.fillRect(0, y + bandHeight * random(), width, 1 + random() * 5);
     ctx.globalAlpha = 1;
     y += bandHeight;
   }
 
-  for (let i = 0; i < 38; i += 1) {
-    ctx.globalAlpha = 0.08 + random() * 0.16;
+  for (let i = 0; i < 68; i += 1) {
+    ctx.globalAlpha = 0.055 + random() * 0.16;
     ctx.strokeStyle = random() > 0.5 ? "#ffffff" : "#2c1b12";
-    ctx.lineWidth = 1 + random() * 2;
-    ctx.beginPath();
-    const sy = random() * height;
-    ctx.moveTo(-20, sy);
-    for (let x = 0; x < width + 30; x += 28) {
-      ctx.lineTo(x, sy + Math.sin(x * 0.025 + random() * 8) * (2 + random() * 7));
-    }
+    ctx.lineWidth = 1 + random() * 3.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    drawFlowingLine(ctx, random() * height, random, {
+      amplitude: height * (0.012 + random() * 0.024),
+      frequency: 0.009 + random() * 0.012,
+      step: 84,
+      drift: (random() - 0.5) * height * 0.04
+    });
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
 
   if (name === "Jupiter") {
-    const storm = ctx.createRadialGradient(338, 142, 4, 338, 142, 38);
+    const stormX = width * 0.66;
+    const stormY = height * 0.55;
+    const storm = ctx.createRadialGradient(stormX, stormY, 8, stormX, stormY, width * 0.075);
     storm.addColorStop(0, "#ffe6cf");
     storm.addColorStop(0.42, "#c9674c");
     storm.addColorStop(1, "rgba(120,56,42,0)");
     ctx.fillStyle = storm;
     ctx.beginPath();
-    ctx.ellipse(338, 142, 42, 18, -0.13, 0, TAU);
+    ctx.ellipse(stormX, stormY, width * 0.082, height * 0.07, -0.13, 0, TAU);
     ctx.fill();
+  } else if (name === "Neptune") {
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = "#08285f";
+    ctx.beginPath();
+    ctx.ellipse(width * 0.42, height * 0.46, width * 0.05, height * 0.025, -0.2, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   }
 
-  addTextureGrain(ctx, random, 0.045);
+  addTextureGrain(ctx, random, 0.035);
 }
 
 function drawRockyWorld(ctx, random, base, accent, name) {
-  const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+  const { width, height } = ctx.canvas;
+  if (name === "Venus") {
+    drawVenusCloudDeck(ctx, random, base, accent);
+    return;
+  }
+
+  const gradient = ctx.createLinearGradient(0, 0, 0, height);
   gradient.addColorStop(0, `#${accent.clone().lerp(base, 0.35).getHexString()}`);
   gradient.addColorStop(0.55, `#${base.getHexString()}`);
   gradient.addColorStop(1, `#${base.clone().multiplyScalar(0.56).getHexString()}`);
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, width, height);
+
+  if (name === "Moon") drawLunarMaria(ctx, random);
+  if (name === "Mars") drawMarsFeatures(ctx, random);
+  if (name === "Io") drawIoVolcanics(ctx, random);
+  if (name === "Europa") drawEuropaCracks(ctx, random);
+  if (name === "Titan") drawTitanHaze(ctx, random);
+  if (name === "Ganymede" || name === "Callisto") drawIcyMottling(ctx, random, name);
 
   const craterCount = name === "Mercury" || name === "Moon" ? 62 : 34;
   for (let i = 0; i < craterCount; i += 1) {
-    const x = random() * 512;
-    const y = random() * 256;
-    const radius = 2 + random() * (name === "Phobos" || name === "Deimos" ? 10 : 18);
-    ctx.globalAlpha = 0.18 + random() * 0.22;
-    ctx.strokeStyle = random() > 0.42 ? "rgba(255,255,255,0.72)" : "rgba(0,0,0,0.66)";
-    ctx.lineWidth = 0.8 + random() * 1.8;
-    ctx.beginPath();
-    ctx.ellipse(x, y, radius * (0.75 + random() * 0.5), radius * (0.4 + random() * 0.6), random() * Math.PI, 0, TAU);
-    ctx.stroke();
+    const radius = 3 + random() * (name === "Phobos" || name === "Deimos" ? width * 0.03 : width * 0.027);
+    drawCrater(ctx, random() * width, random() * height, radius, random);
   }
 
   ctx.globalAlpha = 0.18;
   ctx.fillStyle = `#${accent.getHexString()}`;
   for (let i = 0; i < 16; i += 1) {
-    drawBlob(ctx, random() * 512, random() * 256, 30 + random() * 90, 8 + random() * 34, 6, random);
+    drawBlob(ctx, random() * width, random() * height, width * (0.03 + random() * 0.1), height * (0.015 + random() * 0.1), 6, random);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  addTextureGrain(ctx, random, 0.09);
+  addTextureGrain(ctx, random, 0.075);
 }
 
 function drawSun(ctx, random) {
-  const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+  const { width, height } = ctx.canvas;
+  const gradient = ctx.createLinearGradient(0, 0, 0, height);
   gradient.addColorStop(0, "#fff5bc");
   gradient.addColorStop(0.45, "#ffbd50");
   gradient.addColorStop(1, "#e45b2e");
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, width, height);
 
   for (let i = 0; i < 82; i += 1) {
     ctx.globalAlpha = 0.12 + random() * 0.22;
     ctx.strokeStyle = random() > 0.5 ? "#fff4b8" : "#ca3c22";
     ctx.lineWidth = 1 + random() * 5;
-    ctx.beginPath();
-    const y = random() * 256;
-    ctx.moveTo(-10, y);
-    for (let x = 0; x < 530; x += 24) {
-      ctx.lineTo(x, y + Math.sin(x * 0.025 + random() * 8) * (3 + random() * 12));
-    }
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    drawFlowingLine(ctx, random() * height, random, {
+      amplitude: height * (0.014 + random() * 0.04),
+      frequency: 0.012 + random() * 0.016,
+      step: 72,
+      drift: (random() - 0.5) * height * 0.05
+    });
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
 }
 
-function drawBlob(ctx, cx, cy, width, height, points, random) {
-  ctx.beginPath();
-  for (let i = 0; i <= points; i += 1) {
-    const angle = (i / points) * TAU;
-    const radiusJitter = 0.62 + random() * 0.48;
-    const x = cx + Math.cos(angle) * width * 0.5 * radiusJitter;
-    const y = cy + Math.sin(angle) * height * 0.5 * radiusJitter;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+function drawVenusCloudDeck(ctx, random, base, accent) {
+  const { width, height } = ctx.canvas;
+  const gradient = ctx.createLinearGradient(0, 0, width, height);
+  gradient.addColorStop(0, "#fff0b8");
+  gradient.addColorStop(0.42, `#${accent.getHexString()}`);
+  gradient.addColorStop(1, `#${base.clone().multiplyScalar(0.78).getHexString()}`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+
+  for (let i = 0; i < 78; i += 1) {
+    ctx.globalAlpha = 0.075 + random() * 0.18;
+    ctx.strokeStyle = random() > 0.45 ? "#fff8d8" : "#9f743d";
+    ctx.lineWidth = 2 + random() * 7;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    drawFlowingLine(ctx, random() * height, random, {
+      amplitude: height * (0.018 + random() * 0.03),
+      frequency: 0.008 + random() * 0.012,
+      step: 88,
+      drift: (random() - 0.5) * height * 0.06
+    });
+    ctx.stroke();
   }
+  ctx.globalAlpha = 1;
+  addTextureGrain(ctx, random, 0.035);
+}
+
+function drawMarsFeatures(ctx, random) {
+  const { width, height } = ctx.canvas;
+  ctx.globalAlpha = 0.24;
+  ctx.fillStyle = "#6e2e23";
+  for (let i = 0; i < 11; i += 1) {
+    drawBlob(ctx, random() * width, height * (0.32 + random() * 0.46), width * (0.06 + random() * 0.18), height * (0.025 + random() * 0.08), 9, random);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 0.86;
+  ctx.fillStyle = "#f1e5d2";
+  drawPolarCap(ctx, 0, height * 0.08, width, height * 0.11, random);
+  drawPolarCap(ctx, 0, height * 0.92, width, height * 0.1, random);
+  ctx.globalAlpha = 1;
+}
+
+function drawLunarMaria(ctx, random) {
+  const { width, height } = ctx.canvas;
+  ctx.globalAlpha = 0.34;
+  ctx.fillStyle = "#5f5d58";
+  for (let i = 0; i < 8; i += 1) {
+    drawBlob(ctx, random() * width, height * (0.24 + random() * 0.52), width * (0.05 + random() * 0.08), height * (0.04 + random() * 0.08), 10, random);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawIoVolcanics(ctx, random) {
+  const { width, height } = ctx.canvas;
+  for (let i = 0; i < 28; i += 1) {
+    const x = random() * width;
+    const y = random() * height;
+    const plume = ctx.createRadialGradient(x, y, 1, x, y, width * (0.012 + random() * 0.018));
+    plume.addColorStop(0, "#24140a");
+    plume.addColorStop(0.35, "#bc4a24");
+    plume.addColorStop(1, "rgba(255,221,85,0)");
+    ctx.fillStyle = plume;
+    ctx.beginPath();
+    ctx.arc(x, y, width * 0.035, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function drawEuropaCracks(ctx, random) {
+  const { width, height } = ctx.canvas;
+  ctx.globalAlpha = 0.48;
+  for (let i = 0; i < 22; i += 1) {
+    ctx.strokeStyle = random() > 0.35 ? "#8c6f5b" : "#74a8d2";
+    ctx.lineWidth = 1 + random() * 2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    drawFlowingLine(ctx, random() * height, random, {
+      amplitude: height * (0.012 + random() * 0.018),
+      frequency: 0.006 + random() * 0.009,
+      step: 96,
+      drift: (random() - 0.5) * height * 0.09
+    });
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawTitanHaze(ctx, random) {
+  const { width, height } = ctx.canvas;
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = "#ffd18a";
+  for (let i = 0; i < 30; i += 1) {
+    drawBlob(ctx, random() * width, random() * height, width * (0.04 + random() * 0.12), height * (0.012 + random() * 0.04), 6, random);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawIcyMottling(ctx, random, name) {
+  const { width, height } = ctx.canvas;
+  ctx.globalAlpha = name === "Callisto" ? 0.34 : 0.22;
+  ctx.fillStyle = name === "Callisto" ? "#3c3834" : "#d7d1c5";
+  for (let i = 0; i < 46; i += 1) {
+    drawBlob(ctx, random() * width, random() * height, width * (0.01 + random() * 0.04), height * (0.01 + random() * 0.04), 7, random);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPolarCap(ctx, x, y, width, height, random) {
+  drawBlob(ctx, x + width * 0.5, y, width * (0.88 + random() * 0.16), height, 18, random);
+  ctx.fill();
+}
+
+function drawCrater(ctx, x, y, radius, random) {
+  ctx.globalAlpha = 0.14 + random() * 0.22;
+  const gradient = ctx.createRadialGradient(x - radius * 0.16, y - radius * 0.18, radius * 0.08, x, y, radius);
+  gradient.addColorStop(0, "rgba(255,255,255,0.46)");
+  gradient.addColorStop(0.54, "rgba(0,0,0,0.05)");
+  gradient.addColorStop(1, "rgba(0,0,0,0.42)");
+  ctx.fillStyle = gradient;
+  ctx.beginPath();
+  ctx.ellipse(x, y, radius * (0.76 + random() * 0.45), radius * (0.45 + random() * 0.45), random() * Math.PI, 0, TAU);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function drawFlowingLine(ctx, y, random, options = {}) {
+  const { width } = ctx.canvas;
+  const amplitude = options.amplitude ?? 10;
+  const frequency = options.frequency ?? 0.01;
+  const phase = random() * TAU;
+  const secondaryPhase = random() * TAU;
+  const drift = options.drift ?? 0;
+  const step = options.step ?? 80;
+  const start = -step;
+  const end = width + step;
+  const points = [];
+
+  for (let x = start; x <= end; x += step) {
+    const progress = (x - start) / (end - start);
+    const wave =
+      Math.sin(x * frequency + phase) * amplitude +
+      Math.sin(x * frequency * 0.37 + secondaryPhase) * amplitude * 0.42;
+    points.push({ x, y: y + wave + (progress - 0.5) * drift });
+  }
+
+  drawSmoothPath(ctx, points);
+}
+
+function drawSmoothPath(ctx, points) {
+  if (points.length < 2) return;
+
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const midX = (points[i].x + points[i + 1].x) * 0.5;
+    const midY = (points[i].y + points[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(points[i].x, points[i].y, midX, midY);
+  }
+  const last = points[points.length - 1];
+  ctx.lineTo(last.x, last.y);
+}
+
+function drawHeightMap(ctx, random, body) {
+  const { width, height } = ctx.canvas;
+  const base = body.gas ? 120 : body.name === "Earth" ? 108 : 136;
+  ctx.fillStyle = `rgb(${base},${base},${base})`;
+  ctx.fillRect(0, 0, width, height);
+
+  if (body.gas) {
+    for (let i = 0; i < 22; i += 1) {
+      const value = 112 + Math.floor(random() * 34);
+      ctx.fillStyle = `rgb(${value},${value},${value})`;
+      ctx.fillRect(0, random() * height, width, 1 + random() * height * 0.03);
+    }
+    return;
+  }
+
+  if (body.name === "Earth") {
+    ctx.globalAlpha = 0.46;
+    ctx.fillStyle = "rgb(172,172,172)";
+    for (let i = 0; i < 18; i += 1) {
+      drawBlob(ctx, random() * width, height * (0.18 + random() * 0.64), width * (0.08 + random() * 0.16), height * (0.06 + random() * 0.16), 10, random);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else {
+    const count = body.name === "Moon" || body.name === "Mercury" ? 92 : 44;
+    for (let i = 0; i < count; i += 1) {
+      const x = random() * width;
+      const y = random() * height;
+      const radius = 3 + random() * width * 0.028;
+      const gradient = ctx.createRadialGradient(x, y, radius * 0.12, x, y, radius);
+      gradient.addColorStop(0, "rgb(170,170,170)");
+      gradient.addColorStop(0.55, "rgb(112,112,112)");
+      gradient.addColorStop(1, "rgb(156,156,156)");
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  addTextureGrain(ctx, random, body.name === "Earth" ? 0.045 : 0.085);
+}
+
+function drawRoughnessMap(ctx, random, body) {
+  const { width, height } = ctx.canvas;
+  const base = body.gas ? 196 : body.name === "Earth" ? 150 : 226;
+  ctx.fillStyle = `rgb(${base},${base},${base})`;
+  ctx.fillRect(0, 0, width, height);
+
+  if (body.name === "Earth") {
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = "rgb(92,92,92)";
+    for (let i = 0; i < 24; i += 1) {
+      drawBlob(ctx, random() * width, random() * height, width * (0.05 + random() * 0.14), height * (0.025 + random() * 0.09), 8, random);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  addTextureGrain(ctx, random, body.gas ? 0.025 : 0.055);
+}
+
+function drawBlob(ctx, cx, cy, width, height, points, random) {
+  const vertices = [];
+  const vertexCount = Math.max(points, 5);
+
+  for (let i = 0; i < vertexCount; i += 1) {
+    const angle = (i / vertexCount) * TAU;
+    const radiusJitter = 0.68 + random() * 0.4;
+    vertices.push({
+      x: cx + Math.cos(angle) * width * 0.5 * radiusJitter,
+      y: cy + Math.sin(angle) * height * 0.5 * radiusJitter
+    });
+  }
+
+  ctx.beginPath();
+  const first = vertices[0];
+  const last = vertices[vertices.length - 1];
+  ctx.moveTo((first.x + last.x) * 0.5, (first.y + last.y) * 0.5);
+
+  for (let i = 0; i < vertices.length; i += 1) {
+    const current = vertices[i];
+    const next = vertices[(i + 1) % vertices.length];
+    ctx.quadraticCurveTo(current.x, current.y, (current.x + next.x) * 0.5, (current.y + next.y) * 0.5);
+  }
+
   ctx.closePath();
 }
 
 function addTextureGrain(ctx, random, opacity) {
-  const image = ctx.getImageData(0, 0, 512, 256);
+  const { width, height } = ctx.canvas;
+  const image = ctx.getImageData(0, 0, width, height);
   const data = image.data;
   for (let i = 0; i < data.length; i += 4) {
     const grain = (random() - 0.5) * 255 * opacity;
